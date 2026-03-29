@@ -40,9 +40,16 @@ export default function NewsDashboard() {
     const [error, setError] = useState<string | null>(null);
 
     // Translation State 
-    const [readInHindi, setReadInHindi] = useState(false);
+    const [selectedLanguage, setSelectedLanguage] = useState<string | null>(null);
     const [translations, setTranslations] = useState<Record<string, string>>({});
     const [translatingSections, setTranslatingSections] = useState<Record<string, boolean>>({});
+
+    const LANGUAGES = [
+        { id: "hindi", label: "हिंदी", name: "Hindi", color: "text-orange-400" },
+        { id: "tamil", label: "தமிழ்", name: "Tamil", color: "text-emerald-400" },
+        { id: "telugu", label: "తెలుగు", name: "Telugu", color: "text-yellow-400" },
+        { id: "bengali", label: "বাংলা", name: "Bengali", color: "text-pink-400" },
+    ];
 
     // Chat State
     const [chatInput, setChatInput] = useState("");
@@ -70,7 +77,7 @@ export default function NewsDashboard() {
         setIsLoading(true);
         setError(null);
         setResult(null);
-        setReadInHindi(false);
+        setSelectedLanguage(null);
         setTranslations({});
         setChatMessages([]); // Reset chat on new analysis
         setShowReaderMode(type === "url"); // Auto-show reader mode if URL
@@ -107,11 +114,17 @@ export default function NewsDashboard() {
         }
     };
 
-    const handleToggleHindi = () => {
-        const nextState = !readInHindi;
-        setReadInHindi(nextState);
+    const handleSelectLanguage = (langId: string) => {
+        if (selectedLanguage === langId) {
+            // Toggle off — go back to English
+            setSelectedLanguage(null);
+            return;
+        }
 
-        if (nextState && result) {
+        setSelectedLanguage(langId);
+        setTranslations({}); // Clear old translations when switching
+
+        if (result) {
             const sections = [
                 { key: "headline_brief", text: result.headline_brief },
                 { key: "simple_explanation", text: result.simple_explanation },
@@ -128,18 +141,18 @@ export default function NewsDashboard() {
             ];
 
             sections.forEach(async ({ key, text }) => {
-                if (!text || translations[key] || translatingSections[key]) return;
+                if (!text || translatingSections[key]) return;
                 
                 setTranslatingSections(prev => ({ ...prev, [key]: true }));
                 try {
                     const response = await fetch("/api/translate", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ section: key, text }),
+                        body: JSON.stringify({ section: key, text, language: langId }),
                     });
                     const data = await response.json();
-                    if (data.hindi) {
-                        setTranslations((prev) => ({ ...prev, [key]: data.hindi }));
+                    if (data.translated) {
+                        setTranslations((prev) => ({ ...prev, [key]: data.translated }));
                     }
                 } catch (err) {
                     console.error("Translation fail", err);
@@ -155,12 +168,12 @@ export default function NewsDashboard() {
         if (Array.isArray(originalContent)) {
              originalContent = originalContent.join(", ");
         }
-        if (!readInHindi) return originalContent;
+        if (!selectedLanguage) return originalContent;
         if (translatingSections[key]) {
             return (
                 <span className="flex items-center gap-2 text-blue-300">
                     <div className="w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin"></div>
-                    <span className="animate-pulse text-sm">Translating...</span>
+                    <span className="animate-pulse text-sm">Translating to {LANGUAGES.find(l => l.id === selectedLanguage)?.name || 'selected language'}...</span>
                 </span>
             );
         }
@@ -352,17 +365,34 @@ export default function NewsDashboard() {
                         {activeTab === "brief" && (
                             <div className="space-y-16">
 
-                        {/* Language Toggle */}
+                        {/* Language Selector */}
                         <div className="flex justify-end">
-                            <button
-                                onClick={handleToggleHindi}
-                                className="px-5 py-2 rounded-full border border-white/10 bg-white/5 text-sm font-medium text-blue-200 hover:bg-white/10 transition-all flex items-center gap-2"
-                            >
-                                <span className={!readInHindi ? "text-white font-bold" : "text-gray-400"}>EN</span>
-                                <span className="text-gray-600">|</span>
-                                <span className={readInHindi ? "text-orange-400 font-bold" : "text-gray-400"}>हिंदी</span>
-                                <span className="ml-2 font-mono text-xs hidden md:inline-block border-l border-white/10 pl-2 text-white/50">{readInHindi ? "Read in English" : "हिंदी में पढ़ें"}</span>
-                            </button>
+                            <div className="flex items-center gap-1 px-2 py-1.5 rounded-full border border-white/10 bg-white/5 backdrop-blur-md">
+                                <button
+                                    onClick={() => setSelectedLanguage(null)}
+                                    className={`px-3 py-1.5 rounded-full text-sm font-medium transition-all duration-200 ${
+                                        !selectedLanguage
+                                            ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
+                                            : "text-gray-400 hover:text-white hover:bg-white/5"
+                                    }`}
+                                >
+                                    EN
+                                </button>
+                                {LANGUAGES.map((lang) => (
+                                    <button
+                                        key={lang.id}
+                                        onClick={() => handleSelectLanguage(lang.id)}
+                                        title={`Read in ${lang.name}`}
+                                        className={`px-3 py-1.5 rounded-full text-sm font-medium transition-all duration-200 ${
+                                            selectedLanguage === lang.id
+                                                ? `bg-white/10 ${lang.color} font-bold ring-1 ring-white/20 shadow-inner`
+                                                : "text-gray-400 hover:text-white hover:bg-white/5"
+                                        }`}
+                                    >
+                                        {lang.label}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
 
                         {/* Level 2: Reader Mode Toggle */}
