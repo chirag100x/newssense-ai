@@ -1,5 +1,5 @@
-import { OpenAI } from "openai";
-import { SYSTEM_PROMPT, TRANSLATION_PROMPT, AnalysisResult } from "@/lib/prompt";
+import { getModel } from "@/lib/gemini";
+import { SYSTEM_PROMPT, TRANSLATION_PROMPT, AnalysisResult, buildBriefingPrompt } from "@/lib/prompt";
 import { NextResponse } from "next/server";
 import * as cheerio from "cheerio";
 
@@ -10,37 +10,20 @@ const CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes
 
 export async function POST(req: Request) {
     try {
-        const { article: userArticle, url, question, context, translate, analysis } = await req.json();
-
-        const apiKey = process.env.OPENAI_API_KEY || "";
-        const isGroq = apiKey.startsWith("gsk_");
-        const openai = new OpenAI({
-            apiKey: apiKey,
-            baseURL: isGroq ? "https://api.groq.com/openai/v1" : undefined,
-        });
+        const { article: userArticle, url, question, context, translate, analysis, persona } = await req.json();
 
         // ==========================
         // LEVEL 5: TRANSLATION MODE
         // ==========================
         if (translate && analysis) {
-            const translationCompletion = await openai.chat.completions.create({
-                model: isGroq ? "llama-3.3-70b-versatile" : "gpt-3.5-turbo-0125",
-                messages: [
-                    {
-                        role: "system",
-                        content: TRANSLATION_PROMPT
-                    },
-                    {
-                        role: "user",
-                        content: JSON.stringify(analysis)
-                    }
-                ],
-                temperature: 0.1,
-                response_format: { type: "json_object" },
-            });
-
-            const translatedContent = translationCompletion.choices[0].message.content;
+            const prompt = `${TRANSLATION_PROMPT}\n\n${JSON.stringify(analysis)}`;
+            const model = getModel();
+            const result = await model.generateContent(prompt);
+            
+            let translatedContent = result.response.text();
             if (!translatedContent) throw new Error("Translation failed");
+            
+            translatedContent = translatedContent.replace(/```json/ig, '').replace(/```/g, '').trim();
 
             return NextResponse.json(JSON.parse(translatedContent));
         }
@@ -49,22 +32,11 @@ export async function POST(req: Request) {
         // LEVEL 4: CHAT MODE
         // ==========================
         if (question && context) {
-            const chatCompletion = await openai.chat.completions.create({
-                model: isGroq ? "llama-3.3-70b-versatile" : "gpt-3.5-turbo-0125",
-                messages: [
-                    {
-                        role: "system",
-                        content: "You are a helpful AI assistant explaining an article. Use the provided article context to answer the user's question. Keep answers short, neutral, and easy to understand."
-                    },
-                    {
-                        role: "user",
-                        content: `Context:\n${context}\n\nUser Question:\n${question}`
-                    },
-                ],
-                temperature: 0.2,
-            });
+            const prompt = `You are a helpful AI assistant explaining an article. Use the provided article context to answer the user's question. Keep answers short, neutral, and easy to understand.\n\nContext:\n${context}\n\nUser Question:\n${question}`;
+            const model = getModel();
+            const result = await model.generateContent(prompt);
 
-            return NextResponse.json({ answer: chatCompletion.choices[0].message.content });
+            return NextResponse.json({ answer: result.response.text() });
         }
 
         // ==========================
@@ -143,21 +115,16 @@ export async function POST(req: Request) {
         // ==========================
         // LEVEL 3: BETTER REASONING
         // ==========================
-        const completion = await openai.chat.completions.create({
-            model: isGroq ? "llama-3.3-70b-versatile" : "gpt-3.5-turbo-0125",
-            messages: [
-                { role: "system", content: SYSTEM_PROMPT },
-                { role: "user", content: `Article:\n${articleText}` },
-            ],
-            temperature: 0.2,
-            response_format: { type: "json_object" },
-        });
-
-        const content = completion.choices[0].message.content;
+        const prompt = persona ? buildBriefingPrompt(articleText, persona) : `${SYSTEM_PROMPT}\n\nArticle:\n${articleText}`;
+        const model = getModel();
+        const apiResult = await model.generateContent(prompt);
+        let content = apiResult.response.text();
 
         if (!content) {
-            throw new Error("No content received from OpenAI");
+            throw new Error("No content received from AI");
         }
+
+        content = content.replace(/```json/ig, '').replace(/```/g, '').trim();
 
         const result: AnalysisResult = JSON.parse(content);
         

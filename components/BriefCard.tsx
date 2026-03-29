@@ -1,5 +1,5 @@
 type Props = {
-  headline: string;
+  headline: React.ReactNode;
   from_cache: boolean;
 };
 

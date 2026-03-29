@@ -5,7 +5,9 @@ import NewsInput from "@/components/NewsInput";
 import Loader from "@/components/Loader";
 import OutputCard from "@/components/OutputCard";
 import BriefCard from "@/components/BriefCard";
-import { AnalysisResult } from "@/lib/prompt";
+import StoryArcView from "@/components/StoryArcView";
+import BroadcastPlayer from "@/components/BroadcastPlayer";
+import { AnalysisResult, StoryArcOutput, BroadcastScript } from "@/lib/prompt";
 import {
     BrainCircuit,
     Globe,
@@ -37,18 +39,29 @@ export default function NewsDashboard() {
     const [result, setResult] = useState<APIResponse | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    // Level 5: Language State
-    const [language, setLanguage] = useState<"en" | "hi">("en");
-    const [hindiResult, setHindiResult] = useState<APIResponse | null>(null);
-    const [isTranslating, setIsTranslating] = useState(false);
+    // Translation State 
+    const [readInHindi, setReadInHindi] = useState(false);
+    const [translations, setTranslations] = useState<Record<string, string>>({});
+    const [translatingSections, setTranslatingSections] = useState<Record<string, boolean>>({});
 
     // Chat State
     const [chatInput, setChatInput] = useState("");
     const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
     const [isChatLoading, setIsChatLoading] = useState(false);
 
+    // Story Arc State
+    const [activeTab, setActiveTab] = useState<"brief" | "arc">("brief");
+    const [storyArcData, setStoryArcData] = useState<StoryArcOutput | null>(null);
+    const [isStoryArcLoading, setIsStoryArcLoading] = useState(false);
+    const [storyArcError, setStoryArcError] = useState<string | null>(null);
+
     // Reader Mode State
     const [showReaderMode, setShowReaderMode] = useState(false);
+
+    // Broadcast State
+    const [broadcastScript, setBroadcastScript] = useState<BroadcastScript | null>(null);
+    const [showBroadcast, setShowBroadcast] = useState(false);
+    const [loadingBroadcast, setLoadingBroadcast] = useState(false);
 
     // Context from Text input
     const [currentArticle, setCurrentArticle] = useState<string>("");
@@ -57,10 +70,19 @@ export default function NewsDashboard() {
         setIsLoading(true);
         setError(null);
         setResult(null);
-        setHindiResult(null); // Reset Hindi result
-        setLanguage("en"); // Reset to English
+        setReadInHindi(false);
+        setTranslations({});
         setChatMessages([]); // Reset chat on new analysis
         setShowReaderMode(type === "url"); // Auto-show reader mode if URL
+
+        // Reset Story Arc
+        setActiveTab("brief");
+        setStoryArcData(null);
+        setStoryArcError(null);
+
+        // Reset Broadcast
+        setBroadcastScript(null);
+        setShowBroadcast(false);
 
         try {
             const body = type === "url" ? { url: value } : { article: value };
@@ -85,43 +107,123 @@ export default function NewsDashboard() {
         }
     };
 
-    const handleTranslate = async () => {
-        if (language === "hi") {
-            setLanguage("en");
-            return;
-        }
+    const handleToggleHindi = () => {
+        const nextState = !readInHindi;
+        setReadInHindi(nextState);
 
-        if (hindiResult) {
-            setLanguage("hi");
-            return;
-        }
+        if (nextState && result) {
+            const sections = [
+                { key: "headline_brief", text: result.headline_brief },
+                { key: "simple_explanation", text: result.simple_explanation },
+                { key: "why_it_matters", text: result.why_it_matters },
+                { key: "key_numbers", text: result.key_numbers },
+                { key: "citizens_impact", text: result.citizens_impact },
+                { key: "business_impact", text: result.business_impact },
+                { key: "student_impact", text: result.student_impact },
+                { key: "short_term_impact", text: result.short_term_impact },
+                { key: "long_term_impact", text: result.long_term_impact },
+                { key: "hidden_risks", text: result.hidden_risks },
+                { key: "possible_bias", text: result.possible_bias },
+                { key: "what_to_watch_next", text: result.what_to_watch_next },
+            ];
 
-        setIsTranslating(true);
-        try {
-            const response = await fetch("/api/analyze", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ translate: true, analysis: result }),
+            sections.forEach(async ({ key, text }) => {
+                if (!text || translations[key] || translatingSections[key]) return;
+                
+                setTranslatingSections(prev => ({ ...prev, [key]: true }));
+                try {
+                    const response = await fetch("/api/translate", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ section: key, text }),
+                    });
+                    const data = await response.json();
+                    if (data.hindi) {
+                        setTranslations((prev) => ({ ...prev, [key]: data.hindi }));
+                    }
+                } catch (err) {
+                    console.error("Translation fail", err);
+                } finally {
+                    setTranslatingSections((prev) => ({ ...prev, [key]: false }));
+                }
             });
-
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || "Translation failed");
-
-            // Keep extractArticle from original result
-            setHindiResult({ ...data, extractedArticle: result?.extractedArticle });
-            setLanguage("hi");
-
-        } catch (err: any) {
-            setError("Translation failed. Please try again.");
-        } finally {
-            setIsTranslating(false);
         }
+    };
+
+    const renderContent = (key: string, originalContent?: string | null | string[]) => {
+        if (!originalContent) return null;
+        if (Array.isArray(originalContent)) {
+             originalContent = originalContent.join(", ");
+        }
+        if (!readInHindi) return originalContent;
+        if (translatingSections[key]) {
+            return (
+                <span className="flex items-center gap-2 text-blue-300">
+                    <div className="w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin"></div>
+                    <span className="animate-pulse text-sm">Translating...</span>
+                </span>
+            );
+        }
+        return translations[key] || originalContent; // fallback to original if API failed
     };
 
     const handleAnalyzeWrapper = (value: string, type: "text" | "url") => {
         // If text, store it. If URL, we get it back from API.
         if (type === "text") setCurrentArticle(value);
         handleAnalyze(value, type);
+    };
+
+    const handleGenerateStoryArc = async () => {
+        setIsStoryArcLoading(true);
+        setStoryArcError(null);
+        
+        try {
+            const contextText = result?.extractedArticle || currentArticle;
+            const response = await fetch("/api/story-arc", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text: contextText }),
+            });
+            
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.error || "Failed to generate story arc");
+            }
+            setStoryArcData(data);
+        } catch (err: any) {
+            setStoryArcError(err.message);
+        } finally {
+             setIsStoryArcLoading(false);
+        }
+    };
+
+    const handleWatchBroadcast = async () => {
+        if (broadcastScript) {
+            setShowBroadcast(true);
+            return;
+        }
+        if (!result) return;
+
+        setLoadingBroadcast(true);
+        try {
+            const response = await fetch("/api/broadcast", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ briefing: result }),
+            });
+            if (!response.ok) {
+                const text = await response.text();
+                throw new Error(text || "Error generating broadcast");
+            }
+            const parsedScript = await response.json();
+            setBroadcastScript(parsedScript);
+            setShowBroadcast(true);
+        } catch (err) {
+            console.error("Failed to fetch broadcast", err);
+            alert("Could not load broadcast: " + err);
+        } finally {
+            setLoadingBroadcast(false);
+        }
     };
 
     // Correct handleChatSubmit
@@ -134,7 +236,7 @@ export default function NewsDashboard() {
         setChatMessages((prev) => [...prev, { role: "user", content: userMsg }]);
         setIsChatLoading(true);
 
-        const currentResult = language === "hi" ? hindiResult : result;
+        const currentResult = result;
         const context = currentResult?.extractedArticle || currentArticle;
 
         try {
@@ -157,6 +259,10 @@ export default function NewsDashboard() {
 
     return (
         <main className="min-h-screen relative overflow-hidden">
+            {showBroadcast && broadcastScript && (
+                <BroadcastPlayer script={broadcastScript} onClose={() => setShowBroadcast(false)} />
+            )}
+
             {/* Ambient Background Effects */}
             <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[1000px] h-[500px] bg-blue-600/20 rounded-full blur-[120px] -z-10 mix-blend-screen pointer-events-none"></div>
             <div className="absolute bottom-0 right-0 w-[800px] h-[600px] bg-purple-900/20 rounded-full blur-[120px] -z-10 mix-blend-screen pointer-events-none"></div>
@@ -190,24 +296,72 @@ export default function NewsDashboard() {
                 )}
 
                 {result && (
-                    <div className="space-y-16 animate-in fade-in slide-in-from-bottom-12 duration-1000">
+                    <div className="space-y-12 animate-in fade-in slide-in-from-bottom-12 duration-1000">
 
-                        {/* Level 5: Language Toggle */}
+                        {/* Tab Bar */}
+                        <div className="flex items-center justify-center border-b border-white/10 mb-8 pb-4 relative">
+                            <div className="flex gap-8 mx-auto absolute left-1/2 -translate-x-1/2">
+                                <button
+                                    onClick={() => setActiveTab("brief")}
+                                    className={`pb-4 px-2 text-sm font-bold uppercase tracking-wider transition-colors border-b-2 -mb-[17px] ${
+                                        activeTab === "brief" ? "border-blue-500 text-blue-400" : "border-transparent text-gray-500 hover:text-gray-300"
+                                    }`}
+                                >
+                                    Intelligence Brief
+                                </button>
+                                <button
+                                    onClick={() => setActiveTab("arc")}
+                                    className={`pb-4 px-2 text-sm font-bold uppercase tracking-wider transition-colors border-b-2 -mb-[17px] ${
+                                        activeTab === "arc" ? "border-purple-500 text-purple-400" : "border-transparent text-gray-500 hover:text-gray-300"
+                                    }`}
+                                >
+                                    Story Arc
+                                </button>
+                            </div>
+                            
+                            <div className="ml-auto hidden md:block">
+                                <button
+                                    onClick={handleWatchBroadcast}
+                                    disabled={loadingBroadcast}
+                                    className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-sm px-4 py-2 rounded-lg font-medium shadow-lg shadow-red-600/20 transition-all flex items-center justify-center min-w-[160px]"
+                                >
+                                    {loadingBroadcast ? (
+                                         <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin"></div>
+                                    ) : (
+                                         "🎬 Watch as Broadcast"
+                                    )}
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Mobile Broadcast Button */}
+                        <div className="md:hidden flex justify-center mb-6">
+                             <button
+                                onClick={handleWatchBroadcast}
+                                disabled={loadingBroadcast}
+                                className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-sm px-4 py-2 rounded-lg font-medium shadow-lg shadow-red-600/20 transition-all flex items-center justify-center w-full max-w-xs"
+                             >
+                                {loadingBroadcast ? (
+                                     <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin"></div>
+                                ) : (
+                                     "🎬 Watch as Broadcast"
+                                )}
+                             </button>
+                        </div>
+
+                        {activeTab === "brief" && (
+                            <div className="space-y-16">
+
+                        {/* Language Toggle */}
                         <div className="flex justify-end">
                             <button
-                                onClick={handleTranslate}
-                                disabled={isTranslating}
+                                onClick={handleToggleHindi}
                                 className="px-5 py-2 rounded-full border border-white/10 bg-white/5 text-sm font-medium text-blue-200 hover:bg-white/10 transition-all flex items-center gap-2"
                             >
-                                {isTranslating ? (
-                                    <span className="animate-pulse">Translating...</span>
-                                ) : (
-                                    <>
-                                        <span className={language === "en" ? "text-white font-bold" : "text-gray-400"}>EN</span>
-                                        <span className="text-gray-600">|</span>
-                                        <span className={language === "hi" ? "text-orange-400 font-bold" : "text-gray-400"}>हिंदी</span>
-                                    </>
-                                )}
+                                <span className={!readInHindi ? "text-white font-bold" : "text-gray-400"}>EN</span>
+                                <span className="text-gray-600">|</span>
+                                <span className={readInHindi ? "text-orange-400 font-bold" : "text-gray-400"}>हिंदी</span>
+                                <span className="ml-2 font-mono text-xs hidden md:inline-block border-l border-white/10 pl-2 text-white/50">{readInHindi ? "Read in English" : "हिंदी में पढ़ें"}</span>
                             </button>
                         </div>
 
@@ -233,14 +387,14 @@ export default function NewsDashboard() {
                         )}
 
                         {/* Analysis Grid - Bento Style */}
-                        {/* Define currentDisplayResult based on language */}
+                        {/* Analysis Grid - Bento Style */}
                         {(() => {
-                            const currentDisplayResult = language === "hi" && hindiResult ? hindiResult : result;
+                            const currentDisplayResult = result;
                             return (
                                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
 
                                     <div className="md:col-span-2 lg:col-span-3">
-                                        <BriefCard headline={currentDisplayResult.headline_brief as string} from_cache={(currentDisplayResult as any).from_cache} />
+                                        <BriefCard headline={renderContent('headline_brief', currentDisplayResult.headline_brief as string)} from_cache={(currentDisplayResult as any).from_cache} />
                                     </div>
 
                                     {/* Header */}
@@ -251,7 +405,7 @@ export default function NewsDashboard() {
                                     <div className="md:col-span-2 lg:col-span-3">
                                         <OutputCard
                                             title="Executive Summary"
-                                            content={currentDisplayResult.simple_explanation}
+                                            content={renderContent('simple_explanation', currentDisplayResult.simple_explanation)}
                                             variant="highlight"
                                             icon={<BrainCircuit className="text-blue-400" />}
                                         />
@@ -260,7 +414,7 @@ export default function NewsDashboard() {
                                     <div className="md:col-span-1 lg:col-span-2">
                                         <OutputCard
                                             title="Strategic Importance"
-                                            content={currentDisplayResult.why_it_matters}
+                                            content={renderContent('why_it_matters', currentDisplayResult.why_it_matters)}
                                             variant="alert"
                                             icon={<Globe className="text-orange-400" />}
                                         />
@@ -268,7 +422,7 @@ export default function NewsDashboard() {
 
                                     <OutputCard
                                         title="Key Figures"
-                                        content={currentDisplayResult.key_numbers}
+                                        content={renderContent('key_numbers', currentDisplayResult.key_numbers)}
                                         icon={<TrendingUp className="text-emerald-400" />}
                                     />
 
@@ -279,29 +433,29 @@ export default function NewsDashboard() {
 
                                     <OutputCard
                                         title="Citizens"
-                                        content={currentDisplayResult.citizens_impact}
+                                        content={renderContent('citizens_impact', currentDisplayResult.citizens_impact)}
                                         icon={<Users className="text-green-400" />}
                                     />
                                     <OutputCard
                                         title="Businesses"
-                                        content={currentDisplayResult.business_impact}
+                                        content={renderContent('business_impact', currentDisplayResult.business_impact)}
                                         icon={<Building2 className="text-indigo-400" />}
                                     />
                                     <OutputCard
                                         title="Students"
-                                        content={currentDisplayResult.student_impact}
+                                        content={renderContent('student_impact', currentDisplayResult.student_impact)}
                                         icon={<GraduationCap className="text-yellow-400" />}
                                     />
 
                                     <div className="md:col-span-2 lg:col-span-3 grid md:grid-cols-2 gap-6">
                                         <OutputCard
                                             title="Short-Term Outlook"
-                                            content={currentDisplayResult.short_term_impact}
+                                            content={renderContent('short_term_impact', currentDisplayResult.short_term_impact)}
                                             icon={<Clock className="text-teal-400" />}
                                         />
                                         <OutputCard
                                             title="Long-Term Horizon"
-                                            content={currentDisplayResult.long_term_impact}
+                                            content={renderContent('long_term_impact', currentDisplayResult.long_term_impact)}
                                             icon={<Hourglass className="text-pink-400" />}
                                         />
                                     </div>
@@ -313,20 +467,20 @@ export default function NewsDashboard() {
 
                                     <OutputCard
                                         title="Hidden Risks"
-                                        content={currentDisplayResult.hidden_risks}
+                                        content={renderContent('hidden_risks', currentDisplayResult.hidden_risks)}
                                         variant="alert"
                                         icon={<AlertTriangle className="text-red-400" />}
                                     />
 
                                     <OutputCard
                                         title="Bias Detection"
-                                        content={currentDisplayResult.possible_bias}
+                                        content={renderContent('possible_bias', currentDisplayResult.possible_bias)}
                                         icon={<Scale className="text-purple-400" />}
                                     />
 
                                     <OutputCard
                                         title="Future Watchlist"
-                                        content={currentDisplayResult.what_to_watch_next}
+                                        content={renderContent('what_to_watch_next', currentDisplayResult.what_to_watch_next)}
                                         icon={<Eye className="text-cyan-400" />}
                                     />
                                 </div>
@@ -396,6 +550,42 @@ export default function NewsDashboard() {
                                 </button>
                             </form>
                         </div>
+                            </div>
+                        )}
+
+                        {activeTab === "arc" && (
+                            <div className="max-w-4xl mx-auto">
+                                {!storyArcData && !isStoryArcLoading && (
+                                    <div className="text-center py-20 bg-white/5 border border-white/10 rounded-3xl">
+                                        <Bot size={48} className="text-purple-400 mx-auto mb-6 opacity-50" />
+                                        <h3 className="text-2xl font-bold text-white mb-3">Reconstruct the Full Story</h3>
+                                        <p className="text-gray-400 max-w-lg mx-auto mb-8 leading-relaxed">
+                                            Let AI analyze the context to automatically build a timeline, map key players, and predict what happens next.
+                                        </p>
+                                        <button
+                                            onClick={handleGenerateStoryArc}
+                                            className="px-8 py-4 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-2xl shadow-lg shadow-purple-600/20 transition-all active:scale-95"
+                                        >
+                                            Generate Story Arc
+                                        </button>
+                                        {storyArcError && <p className="text-red-400 mt-4 text-sm">{storyArcError}</p>}
+                                    </div>
+                                )}
+                                
+                                {isStoryArcLoading && (
+                                    <div className="text-center py-24">
+                                        <div className="w-12 h-12 border-4 border-purple-400 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+                                        <p className="text-purple-300 font-medium animate-pulse">Mapping story context...</p>
+                                    </div>
+                                )}
+
+                                {storyArcData && (
+                                    <div className="bg-white rounded-3xl p-2 md:p-8">
+                                        <StoryArcView data={storyArcData} />
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
                 )}
             </div>

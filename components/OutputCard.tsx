@@ -1,6 +1,6 @@
 interface OutputCardProps {
     title: string;
-    content: string;
+    content: React.ReactNode;
     variant?: "default" | "highlight" | "alert";
     icon?: React.ReactNode;
 }
