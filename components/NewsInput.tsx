@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { SendHorizontal, Link, FileText, Sparkles } from "lucide-react";
+import PipelineStatus from "./PipelineStatus";
 
 interface NewsInputProps {
-    onAnalyze: (value: string, type: "text" | "url") => void;
+    onAnalyze: (value: string, type: "text" | "url") => Promise<void> | void;
     isLoading: boolean;
 }
 
@@ -13,12 +14,26 @@ export default function NewsInput({ onAnalyze, isLoading }: NewsInputProps) {
     const [text, setText] = useState("");
     const [url, setUrl] = useState("");
 
-    const handleSubmit = (e: React.FormEvent) => {
+    const [stage, setStage] = useState<"idle" | "fetching" | "extracting" | "analyzing" | "ready">("idle");
+
+    const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+
+        const executeAnalysis = async (val: string, type: "text" | "url") => {
+            setStage("fetching");
+            setTimeout(() => setStage((s) => s === "fetching" ? "extracting" : s), 1000);
+            setTimeout(() => setStage((s) => (s === "fetching" || s === "extracting") ? "analyzing" : s), 2500);
+            
+            await onAnalyze(val, type);
+            
+            setStage("ready");
+            setTimeout(() => setStage("idle"), 3000);
+        };
+
         if (inputType === "text" && text.trim().length > 50) {
-            onAnalyze(text, "text");
+            executeAnalysis(text, "text");
         } else if (inputType === "url" && url.trim().length > 5) {
-            onAnalyze(url, "url");
+            executeAnalysis(url, "url");
         }
     };
 
@@ -101,6 +116,7 @@ export default function NewsInput({ onAnalyze, isLoading }: NewsInputProps) {
                         </>
                     )}
                 </button>
+                <PipelineStatus stage={stage} />
             </form>
         </div>
     );

@@ -4,6 +4,7 @@ import { useState } from "react";
 import NewsInput from "@/components/NewsInput";
 import Loader from "@/components/Loader";
 import OutputCard from "@/components/OutputCard";
+import BriefCard from "@/components/BriefCard";
 import { AnalysisResult } from "@/lib/prompt";
 import {
     BrainCircuit,
@@ -237,6 +238,10 @@ export default function NewsDashboard() {
                             const currentDisplayResult = language === "hi" && hindiResult ? hindiResult : result;
                             return (
                                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+
+                                    <div className="md:col-span-2 lg:col-span-3">
+                                        <BriefCard headline={currentDisplayResult.headline_brief as string} from_cache={(currentDisplayResult as any).from_cache} />
+                                    </div>
 
                                     {/* Header */}
                                     <div className="md:col-span-2 lg:col-span-3 space-y-2 mb-4">
