@@ -1,4 +1,4 @@
-import { getModel } from "@/lib/gemini";
+import { generateGroqResponse } from "@/lib/groq";
 import { buildBroadcastScriptPrompt, parseBroadcastScript } from "@/lib/prompt";
 import { NextResponse } from "next/server";
 
@@ -13,14 +13,7 @@ export async function POST(req: Request) {
         }
 
         const prompt = buildBroadcastScriptPrompt(briefing);
-        const model = getModel();
-        
-        const result = await model.generateContent(prompt);
-        let content = result.response.text();
-
-        if (!content) {
-            throw new Error("Empty response from AI");
-        }
+        const content = await generateGroqResponse(prompt);
 
         const parsed = parseBroadcastScript(content);
 

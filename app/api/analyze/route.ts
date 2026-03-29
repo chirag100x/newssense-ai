@@ -1,7 +1,6 @@
-import { getModel } from "@/lib/gemini";
+import { generateGroqResponse } from "@/lib/groq";
 import { SYSTEM_PROMPT, TRANSLATION_PROMPT, AnalysisResult, buildBriefingPrompt } from "@/lib/prompt";
 import { NextResponse } from "next/server";
-import * as cheerio from "cheerio";
 
 export const runtime = "edge";
 
@@ -17,11 +16,7 @@ export async function POST(req: Request) {
         // ==========================
         if (translate && analysis) {
             const prompt = `${TRANSLATION_PROMPT}\n\n${JSON.stringify(analysis)}`;
-            const model = getModel();
-            const result = await model.generateContent(prompt);
-            
-            let translatedContent = result.response.text();
-            if (!translatedContent) throw new Error("Translation failed");
+            let translatedContent = await generateGroqResponse(prompt);
             
             translatedContent = translatedContent.replace(/```json/ig, '').replace(/```/g, '').trim();
 
@@ -32,11 +27,11 @@ export async function POST(req: Request) {
         // LEVEL 4: CHAT MODE
         // ==========================
         if (question && context) {
-            const prompt = `You are a helpful AI assistant explaining an article. Use the provided article context to answer the user's question. Keep answers short, neutral, and easy to understand.\n\nContext:\n${context}\n\nUser Question:\n${question}`;
-            const model = getModel();
-            const result = await model.generateContent(prompt);
+            const systemPrompt = `You are a helpful AI assistant explaining an article. Use the provided article context to answer the user's question. Keep answers short, neutral, and easy to understand.`;
+            const prompt = `Context:\n${context}\n\nUser Question:\n${question}`;
+            const answer = await generateGroqResponse(prompt, systemPrompt);
 
-            return NextResponse.json({ answer: result.response.text() });
+            return NextResponse.json({ answer });
         }
 
         // ==========================
@@ -47,40 +42,31 @@ export async function POST(req: Request) {
 
         if (url) {
             try {
-                const res = await fetch(url, {
+                const jinaUrl = `https://r.jina.ai/${url}`;
+                const res = await fetch(jinaUrl, {
                     headers: {
-                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+                        "Accept": "text/plain",
+                        "X-Return-Format": "markdown",
+                        "X-Retain-Images": "none"
                     }
                 });
-                if (!res.ok) throw new Error("Failed to fetch");
+                
+                if (!res.ok) throw new Error(`Failed to fetch URL content: ${res.status}`);
 
-                const html = await res.text();
-                const $ = cheerio.load(html);
+                let extracted = await res.text();
 
-                // Remove non-content elements
-                $('script, style, nav, footer, header, aside, form, iframe, .ad, .advertisement, .modal').remove();
-
-                // 1. Try <article> tag
-                let extracted = $('article').text().trim();
-
-                // 2. Fallback to main
-                if (extracted.length < 100) {
-                    extracted = $('main').text().trim();
+                const markdownSplitPos = extracted.indexOf("Markdown Content:");
+                if (markdownSplitPos !== -1) {
+                     extracted = extracted.substring(markdownSplitPos + "Markdown Content:".length);
                 }
 
-                // 3. Fallback to body but carefully
-                if (extracted.length < 100) {
-                    extracted = $('body').text().trim();
-                }
-
-                // Clean up whitespace
-                articleText = extracted.replace(/\s+/g, ' ').trim();
+                articleText = extracted.trim();
                 extractedFromUrl = true;
 
             } catch (err) {
                 console.error("URL extraction failed:", err);
                 return NextResponse.json(
-                    { error: "Failed to extract article from URL. Please paste text manually." },
+                    { error: "Failed to extract article from URL. The site might be blocking access. Please copy and paste the text manually." },
                     { status: 400 }
                 );
             }
@@ -96,9 +82,8 @@ export async function POST(req: Request) {
             );
         }
 
-        if (articleText.length > 100000) {
-            // Basic truncation if too huge
-            articleText = articleText.substring(0, 100000);
+        if (articleText.length > 15000) {
+            articleText = articleText.substring(0, 15000);
         }
 
         // ==========================
@@ -115,37 +100,40 @@ export async function POST(req: Request) {
         // ==========================
         // LEVEL 3: BETTER REASONING
         // ==========================
-        const prompt = persona ? buildBriefingPrompt(articleText, persona) : `${SYSTEM_PROMPT}\n\nArticle:\n${articleText}`;
-        const model = getModel();
-        const apiResult = await model.generateContent(prompt);
-        let content = apiResult.response.text();
-
-        if (!content) {
-            throw new Error("No content received from AI");
-        }
-
-        content = content.replace(/```json/ig, '').replace(/```/g, '').trim();
-
-        const result: AnalysisResult = JSON.parse(content);
+        const prompt = persona
+            ? buildBriefingPrompt(articleText, persona)
+            : `Article:\n${articleText}`;
         
-        const geminiResult = {
+        const content = await generateGroqResponse(prompt, SYSTEM_PROMPT);
+        const cleaned = content.replace(/```json/ig, '').replace(/```/g, '').trim();
+        const result: AnalysisResult = JSON.parse(cleaned);
+        
+        const groqResult = {
             ...result,
             extractedArticle: extractedFromUrl ? articleText : undefined
         };
 
         // Cache the processed result
-        analysisCache.set(cacheKey, { result: geminiResult, timestamp: Date.now() });
+        analysisCache.set(cacheKey, { result: groqResult, timestamp: Date.now() });
 
-        // Return extracted text so frontend can show Reader Mode
         return NextResponse.json({
-            ...geminiResult,
+            ...groqResult,
             from_cache: false
         });
 
-    } catch (error) {
+    } catch (error: any) {
         console.error("Analysis failed:", error);
+        
+        const errorMessage = error.message || "";
+        if (errorMessage.includes("429") || errorMessage.includes("rate_limit") || errorMessage.includes("Too Many Requests")) {
+            return NextResponse.json(
+                { error: "Groq API rate limit reached. Please wait 30-60 seconds and try again." },
+                { status: 429 }
+            );
+        }
+
         return NextResponse.json(
-            { error: "Failed to analyze article. Please try again." },
+            { error: "Failed to analyze article. The content may be too complex, or the AI service format changed." },
             { status: 500 }
         );
     }
