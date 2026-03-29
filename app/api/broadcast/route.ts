@@ -1,4 +1,4 @@
-import { generateGroqResponse } from "@/lib/groq";
+import { generateGroqResponse, extractJSON } from "@/lib/groq";
 import { buildBroadcastScriptPrompt, parseBroadcastScript } from "@/lib/prompt";
 import { NextResponse } from "next/server";
 
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
         const prompt = buildBroadcastScriptPrompt(briefing);
         const content = await generateGroqResponse(prompt);
 
-        const parsed = parseBroadcastScript(content);
+        const parsed = parseBroadcastScript(extractJSON(content));
 
         if (!parsed) {
              return NextResponse.json({ error: "Could not generate broadcast script" }, { status: 500 });

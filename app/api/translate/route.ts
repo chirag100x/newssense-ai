@@ -1,4 +1,4 @@
-import { generateGroqResponse } from "@/lib/groq";
+import { generateGroqResponse, extractJSON } from "@/lib/groq";
 import { NextResponse } from "next/server";
 
 export const runtime = "edge";
@@ -29,8 +29,7 @@ Your job is to translate English news sections into Hindi. Follow these rules st
         const prompt = `Section to translate:\n${text}\n\nReturn JSON: { "hindi": "translated text here" }`;
 
         const content = await generateGroqResponse(prompt, systemPrompt);
-        const cleaned = content.replace(/```json/ig, '').replace(/```/g, '').trim();
-        const jsonResponse = JSON.parse(cleaned);
+        const jsonResponse = JSON.parse(extractJSON(content));
         return NextResponse.json(jsonResponse);
 
     } catch (error) {

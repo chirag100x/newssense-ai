@@ -1,4 +1,4 @@
-import { generateGroqResponse } from "@/lib/groq";
+import { generateGroqResponse, extractJSON } from "@/lib/groq";
 import { buildStoryArcPrompt, parseStoryArcResponse } from "@/lib/prompt";
 import { NextResponse } from "next/server";
 
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
         const prompt = buildStoryArcPrompt(text);
         const content = await generateGroqResponse(prompt);
 
-        const parsed = parseStoryArcResponse(content);
+        const parsed = parseStoryArcResponse(extractJSON(content));
 
         if (!parsed) {
              return NextResponse.json({ error: "Could not generate story arc" }, { status: 500 });
