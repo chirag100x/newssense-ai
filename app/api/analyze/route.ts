@@ -5,6 +5,9 @@ import * as cheerio from "cheerio";
 
 export const runtime = "edge";
 
+const analysisCache = new Map<string, { result: unknown; timestamp: number }>();
+const CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes
+
 export async function POST(req: Request) {
     try {
         const { article: userArticle, url, question, context, translate, analysis } = await req.json();
@@ -127,6 +130,17 @@ export async function POST(req: Request) {
         }
 
         // ==========================
+        // CACHE CHECK
+        // ==========================
+        const cacheKey = url ? url : articleText.substring(0, 200);
+        if (analysisCache.has(cacheKey)) {
+            const cachedEntry = analysisCache.get(cacheKey)!;
+            if (Date.now() - cachedEntry.timestamp < CACHE_TTL_MS) {
+                return NextResponse.json({ ...(cachedEntry.result as object), from_cache: true });
+            }
+        }
+
+        // ==========================
         // LEVEL 3: BETTER REASONING
         // ==========================
         const completion = await openai.chat.completions.create({
@@ -146,11 +160,19 @@ export async function POST(req: Request) {
         }
 
         const result: AnalysisResult = JSON.parse(content);
+        
+        const geminiResult = {
+            ...result,
+            extractedArticle: extractedFromUrl ? articleText : undefined
+        };
+
+        // Cache the processed result
+        analysisCache.set(cacheKey, { result: geminiResult, timestamp: Date.now() });
 
         // Return extracted text so frontend can show Reader Mode
         return NextResponse.json({
-            ...result,
-            extractedArticle: extractedFromUrl ? articleText : undefined
+            ...geminiResult,
+            from_cache: false
         });
 
     } catch (error) {
